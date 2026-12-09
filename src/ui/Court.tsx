@@ -87,7 +87,7 @@ export function Court() {
             <b>{b.id === 'jury' ? 'Le jury' : ACTOR_NAMES[b.id]}</b> {b.dots ? <>{b.text}<i>.</i><i>.</i><i>.</i></> : b.text}
           </div>
         ))}
-        {verdict && phase === 'done' && (
+        {verdict && !verdict.quiet && phase === 'done' && (
           <div className={`stamp ${verdict.result}`} key={verdict.guilty + '-' + verdict.notGuilty}>
             {verdict.result === 'GUILTY' ? 'COUPABLE' : verdict.result === 'NOT_GUILTY' ? 'NON COUPABLE' : 'JURY PARTAGÉ'}
             <small>{verdict.guilty} contre {verdict.notGuilty}</small>

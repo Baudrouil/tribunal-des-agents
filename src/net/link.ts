@@ -24,6 +24,8 @@ export function connect() {
 function send(m: ClientMsg) { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m)); }
 
 export function startTrial(caseText: string, jury: number) { stopDemo(); useCourt.getState().reset(); send({ type: 'start', caseText, jury }); }
+export function showHistory() { useCourt.getState().setHistory(true); send({ type: 'history' }); }
+export function openTrial(id: string) { stopDemo(); useCourt.getState().setHistory(false); send({ type: 'open', id }); }
 export function say(to: string, text: string) { send({ type: 'say', to, text }); }
 export function retrial(update: string) { send({ type: 'retrial', update }); }
 export function stopTrial() { stopDemo(); send({ type: 'stop' }); }

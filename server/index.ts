@@ -6,7 +6,7 @@
 //   node server/index.ts --dev     seulement le pont (le tribunal est servi par Vite, port 5175)
 import { execFile } from 'node:child_process';
 import { existsSync, statSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,6 +16,7 @@ import { seatJurors } from '../shared/protocol.ts';
 import type { ClientMsg, ServerMsg } from '../shared/protocol.ts';
 import { findClaude } from './claude.ts';
 import { runTrial, type TrialContext } from './trial.ts';
+import { listTrials, loadTrial } from './history.ts';
 import { ask, chatPrompt, validActor, type Turn } from './chat.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -40,7 +41,9 @@ const broadcast = (m: ServerMsg) => { const s = JSON.stringify(m); for (const c 
 let running: AbortController | null = null;
 let ctx: TrialContext | null = null;
 let round = 1;
-const history = new Map<string, Turn[]>();
+let history = new Map<string, Turn[]>();
+let chatLog: ServerMsg[] = []; // la discussion du procès ouvert, gardée dans chat.json
+const saveChat = () => { if (ctx) writeFile(path.join(ctx.folder, 'chat.json'), JSON.stringify(chatLog)).catch(() => {}); };
 let last: ServerMsg[] = []; // le procès en cours, pour qu'un onglet qui arrive en route le retrouve
 const emit = (m: ServerMsg) => { if (m.type === 'trial') last = []; last.push(m); broadcast(m); };
 
@@ -75,27 +78,40 @@ wss.on('connection', (ws) => {
     let m: ClientMsg;
     try { m = JSON.parse(String(data)); } catch { return; }
     if (m.type === 'stop') { running?.abort(); return; }
+    if (m.type === 'history') { listTrials(TRIALS).then((list) => send({ type: 'trials', list })); return; }
+    if (m.type === 'open') {
+      if (running) { send({ type: 'chatError', actor: 'judge', message: 'Attends la fin du procès en cours.' }); return; }
+      loadTrial(TRIALS, String(m.id)).then((o) => {
+        if (!o) { send({ type: 'error', message: "Ce procès est introuvable ou inachevé." }); return; }
+        ctx = o.ctx; round = o.round; history = o.history; chatLog = o.chat;
+        for (const x of o.msgs) emit(x);
+      });
+      return;
+    }
     if (m.type === 'say') {
       const text = String(m.text ?? '').trim().slice(0, 1500);
       if (!claude || !ctx || running || !text || !validActor(String(m.to), ctx)) { send({ type: 'chatError', actor: String(m.to), message: "Le tribunal n'est pas prêt à répondre." }); return; }
       const c = ctx; const actor = String(m.to); const past = history.get(actor) ?? [];
-      emit({ type: 'ask', actor, text }); emit({ type: 'thinking', actor });
+      const note = (m: ServerMsg) => { chatLog.push(m); emit(m); saveChat(); };
+      note({ type: 'ask', actor, text }); emit({ type: 'thinking', actor });
       ask({ bin: claude.path, cwd: c.folder, prompt: chatPrompt(actor, c, past, text), model: process.env.TRIBUNAL_MODEL, signal: AbortSignal.timeout(120_000) })
-        .then((a) => { history.set(actor, [...past, { q: text, a }]); emit({ type: 'reply', actor, text: a }); })
+        .then((a) => { history.set(actor, [...past, { q: text, a }]); note({ type: 'reply', actor, text: a }); })
         .catch((e) => emit({ type: 'chatError', actor, message: e instanceof Error ? e.message : String(e) }));
       return;
     }
     if (m.type === 'retrial') {
       const update = String(m.update ?? '').trim().slice(0, 3000);
       if (!claude || !ctx || running || update.length < 5) { send({ type: 'chatError', actor: 'judge', message: "Dis ce qui a changé (quelques mots au moins), une fois le verdict rendu." }); return; }
-      const prev = ctx; round += 1; history.clear();
+      const prev = ctx; history.clear();
       const caseText = `${prev.caseText}\n\nMISE À JOUR de l'accusé après le verdict : ${update}`;
       const ac = new AbortController(); running = ac;
-      const id = `${path.basename(prev.folder).replace(/-\d+$/, '')}-${round}`;
-      emit({ type: 'ask', actor: 'all', text: update });
+      const base = /^(\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d)/.exec(path.basename(prev.folder))?.[1] ?? path.basename(prev.folder);
+      do { round += 1; } while (existsSync(path.join(TRIALS, `${base}-${round}`)));
+      const id = `${base}-${round}`;
+      const askMsg: ServerMsg = { type: 'ask', actor: 'all', text: update }; chatLog.push(askMsg); emit(askMsg);
       emit({ type: 'trial', trial: { id, caseText, jurors: prev.jurors, demo: false, round } });
       runTrial({ bin: claude.path, folder: path.join(TRIALS, id), caseText, jury: prev.jurors.length, jurors: prev.jurors, model: process.env.TRIBUNAL_MODEL, emit, signal: ac.signal })
-        .then((c) => { ctx = c; }).catch((e) => emit(ac.signal.aborted ? { type: 'phase', phase: 'idle' } : { type: 'error', message: e instanceof Error ? e.message : String(e) })).finally(() => { running = null; });
+        .then((c) => { ctx = c; saveChat(); }).catch((e) => emit(ac.signal.aborted ? { type: 'phase', phase: 'idle' } : { type: 'error', message: e instanceof Error ? e.message : String(e) })).finally(() => { running = null; });
       return;
     }
     if (m.type !== 'start') return;
@@ -107,7 +123,7 @@ wss.on('connection', (ws) => {
     const id = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     const folder = path.join(TRIALS, id);
     const ac = new AbortController(); running = ac;
-    ctx = null; round = 1; history.clear();
+    ctx = null; round = 1; history.clear(); chatLog = [];
     emit({ type: 'trial', trial: { id, caseText, jurors: seatJurors(jury), demo: false, round: 1 } });
     runTrial({ bin: claude.path, folder, caseText, jury, model: process.env.TRIBUNAL_MODEL, emit, signal: ac.signal }).then((c) => { ctx = c; }).catch((e) => {
       emit(ac.signal.aborted ? { type: 'phase', phase: 'idle' } : { type: 'error', message: e instanceof Error ? e.message : String(e) });

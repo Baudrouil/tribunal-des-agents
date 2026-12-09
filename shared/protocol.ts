@@ -8,19 +8,22 @@ export interface Juror { id: string; name: string; lens: string; color: string }
 
 export interface VoteInfo { vote: VoteValue; reason: string; fact: string; flip: string }
 
-export interface TrialInfo { id: string; caseText: string; jurors: Juror[]; demo: boolean; round?: number }
+export interface TrialInfo { id: string; caseText: string; jurors: Juror[]; demo: boolean; round?: number; restored?: boolean }
+
+export interface TrialSummary { id: string; at: string; round: number; caseText: string; jury: number; guilty: number; notGuilty: number; result: 'GUILTY' | 'NOT_GUILTY' | 'HUNG' }
 
 export type ServerMsg =
   | { type: 'hello'; claude: string | null; build: string }
   | { type: 'trial'; trial: TrialInfo }
   | { type: 'phase'; phase: Phase }
   | { type: 'work'; actor: string; stage: Stage }
-  | { type: 'speech'; actor: string; stage: Stage; text: string; vote?: VoteInfo }
+  | { type: 'speech'; actor: string; stage: Stage; text: string; vote?: VoteInfo; quiet?: boolean }
   | { type: 'fail'; actor: string; stage: Stage; error: string }
-  | { type: 'verdict'; guilty: number; notGuilty: number; noVote: number; result: 'GUILTY' | 'NOT_GUILTY' | 'HUNG'; folder: string }
+  | { type: 'verdict'; guilty: number; notGuilty: number; noVote: number; result: 'GUILTY' | 'NOT_GUILTY' | 'HUNG'; folder: string; quiet?: boolean }
   | { type: 'ask'; actor: string; text: string }
   | { type: 'thinking'; actor: string }
-  | { type: 'reply'; actor: string; text: string }
+  | { type: 'reply'; actor: string; text: string; quiet?: boolean }
+  | { type: 'trials'; list: TrialSummary[] }
   | { type: 'chatError'; actor: string; message: string }
   | { type: 'error'; message: string };
 
@@ -28,6 +31,8 @@ export type ClientMsg =
   | { type: 'start'; caseText: string; jury: number }
   | { type: 'say'; to: string; text: string }
   | { type: 'retrial'; update: string }
+  | { type: 'history' }
+  | { type: 'open'; id: string }
   | { type: 'stop' };
 
 /** Les 12 jurés : chacun regarde l'affaire à travers ses propres yeux. */
