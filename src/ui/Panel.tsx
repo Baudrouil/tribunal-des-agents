@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { ACTOR_NAMES, type Phase } from '../../shared/protocol.ts';
-import { closeTrial, startDemo, startTrial, stopTrial } from '../net/link.ts';
+import { closeTrial, retrial, say, startDemo, startTrial, stopTrial } from '../net/link.ts';
 import { useCourt, voteOf } from '../state/store.ts';
 import { Md, short, tilde } from './format.tsx';
 
@@ -75,6 +75,7 @@ export function Panel() {
       )}
 
       {s.trial && <Detail />}
+      {s.trial && s.phase === 'done' && !s.trial.demo && <Chat />}
 
       {s.verdict && s.trial && (
         <section ref={vref} className={`card verdict ${s.verdict.result}`}>
@@ -103,6 +104,50 @@ function Detail() {
       <div className="between"><h3>{selected === 'case' ? 'Le dossier' : ACTOR_NAMES[selected]}</h3><button className="ghost sm" onClick={() => useCourt.getState().select(null)}>Fermer</button></div>
       {parts.map((p) => p.x ? <div key={p.t}><h4>{p.t}</h4><Md text={p.x} /></div> : <p key={p.t} className="muted small">{p.t} : pas encore.</p>)}
       {Object.entries(failed).filter(([k]) => k.endsWith('/' + selected)).map(([k, e]) => <p key={k} className="err">{e}</p>)}
+    </section>
+  );
+}
+
+/** Continuer à parler du même procès : poser une question à quelqu'un, ou rejuger avec un changement. */
+function Chat() {
+  const { trial, selected, chat, thinking, claude } = useCourt(useShallow((x) => ({ trial: x.trial, selected: x.selected, chat: x.chat, thinking: x.thinking, claude: x.claude })));
+  const [text, setText] = useState('');
+  const [to, setTo] = useState('judge');
+  const end = useRef<HTMLDivElement>(null);
+  // cliquer sur un personnage dans la salle, c'est choisir à qui on parle
+  useEffect(() => { if (selected && selected !== 'case') setTo(selected); }, [selected]);
+  useEffect(() => { end.current?.scrollIntoView({ block: 'nearest' }); }, [chat.length, thinking]);
+  if (!trial) return null;
+  const ready = !!claude && !thinking && text.trim().length >= 3;
+  const who = (id: string) => (id === 'all' ? 'tout le tribunal' : ACTOR_NAMES[id] ?? id);
+  return (
+    <section className="card chat">
+      <h3>Continuer la discussion</h3>
+      <p className="muted small">Pose une question, contredis, ou dis ce que tu as changé. Chacun garde son rôle et son vote. Pour refaire voter tout le jury avec ton changement, clique sur « Rejuger ».</p>
+      {chat.length > 0 && (
+        <div className="thread">
+          {chat.map((l, i) => (
+            <div key={i} className={`msg ${l.from}`}>
+              <b>{l.from === 'you' ? `Toi → ${who(l.actor)}` : l.from === 'actor' ? who(l.actor) : 'Tribunal'}</b>
+              <Md text={l.text} />
+            </div>
+          ))}
+          {thinking && <div className="msg actor"><b>{who(thinking)}</b><p className="muted">réfléchit…</p></div>}
+          <div ref={end} />
+        </div>
+      )}
+      <div className="row to"><label className="lbl" htmlFor="to">À qui ?</label>
+        <select id="to" value={to} onChange={(e) => setTo(e.target.value)}>
+          <option value="judge">Le Juge</option><option value="prosecution">Le Procureur</option><option value="defense">L'Avocate de la défense</option>
+          {trial.jurors.map((j) => <option key={j.id} value={j.id}>{j.name}</option>)}
+        </select></div>
+      <textarea rows={3} value={text} maxLength={1500} onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && ready) { say(to, text.trim()); setText(''); } }}
+        placeholder="Ex. : Et si je garde mon poste à mi-temps pendant 6 mois ?" />
+      <button className="go" disabled={!ready} onClick={() => { say(to, text.trim()); setText(''); }}>Poser la question</button>
+      <button className="ghost" disabled={!claude || !!thinking || text.trim().length < 5} onClick={() => { retrial(text.trim()); setText(''); }}>
+        Rejuger avec ce changement ({trial.jurors.length + 5} appels)
+      </button>
     </section>
   );
 }

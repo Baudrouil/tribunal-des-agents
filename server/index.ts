@@ -15,7 +15,8 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import { seatJurors } from '../shared/protocol.ts';
 import type { ClientMsg, ServerMsg } from '../shared/protocol.ts';
 import { findClaude } from './claude.ts';
-import { runTrial } from './trial.ts';
+import { runTrial, type TrialContext } from './trial.ts';
+import { ask, chatPrompt, validActor, type Turn } from './chat.ts';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = path.join(ROOT, 'dist');
@@ -37,6 +38,9 @@ const clients = new Set<WebSocket>();
 const broadcast = (m: ServerMsg) => { const s = JSON.stringify(m); for (const c of clients) if (c.readyState === c.OPEN) c.send(s); };
 
 let running: AbortController | null = null;
+let ctx: TrialContext | null = null;
+let round = 1;
+const history = new Map<string, Turn[]>();
 let last: ServerMsg[] = []; // le procès en cours, pour qu'un onglet qui arrive en route le retrouve
 const emit = (m: ServerMsg) => { if (m.type === 'trial') last = []; last.push(m); broadcast(m); };
 
@@ -71,6 +75,29 @@ wss.on('connection', (ws) => {
     let m: ClientMsg;
     try { m = JSON.parse(String(data)); } catch { return; }
     if (m.type === 'stop') { running?.abort(); return; }
+    if (m.type === 'say') {
+      const text = String(m.text ?? '').trim().slice(0, 1500);
+      if (!claude || !ctx || running || !text || !validActor(String(m.to), ctx)) { send({ type: 'chatError', actor: String(m.to), message: "Le tribunal n'est pas prêt à répondre." }); return; }
+      const c = ctx; const actor = String(m.to); const past = history.get(actor) ?? [];
+      emit({ type: 'ask', actor, text }); emit({ type: 'thinking', actor });
+      ask({ bin: claude.path, cwd: c.folder, prompt: chatPrompt(actor, c, past, text), model: process.env.TRIBUNAL_MODEL, signal: AbortSignal.timeout(120_000) })
+        .then((a) => { history.set(actor, [...past, { q: text, a }]); emit({ type: 'reply', actor, text: a }); })
+        .catch((e) => emit({ type: 'chatError', actor, message: e instanceof Error ? e.message : String(e) }));
+      return;
+    }
+    if (m.type === 'retrial') {
+      const update = String(m.update ?? '').trim().slice(0, 3000);
+      if (!claude || !ctx || running || update.length < 5) { send({ type: 'chatError', actor: 'judge', message: "Dis ce qui a changé (quelques mots au moins), une fois le verdict rendu." }); return; }
+      const prev = ctx; round += 1; history.clear();
+      const caseText = `${prev.caseText}\n\nMISE À JOUR de l'accusé après le verdict : ${update}`;
+      const ac = new AbortController(); running = ac;
+      const id = `${path.basename(prev.folder).replace(/-\d+$/, '')}-${round}`;
+      emit({ type: 'ask', actor: 'all', text: update });
+      emit({ type: 'trial', trial: { id, caseText, jurors: prev.jurors, demo: false, round } });
+      runTrial({ bin: claude.path, folder: path.join(TRIALS, id), caseText, jury: prev.jurors.length, jurors: prev.jurors, model: process.env.TRIBUNAL_MODEL, emit, signal: ac.signal })
+        .then((c) => { ctx = c; }).catch((e) => emit(ac.signal.aborted ? { type: 'phase', phase: 'idle' } : { type: 'error', message: e instanceof Error ? e.message : String(e) })).finally(() => { running = null; });
+      return;
+    }
     if (m.type !== 'start') return;
     if (!claude) { send({ type: 'error', message: "Claude Code n'est pas installé (ou introuvable). Installe-le, connecte-toi, puis relance le tribunal." }); return; }
     if (running) { send({ type: 'error', message: 'Un procès est déjà en cours.' }); return; }
@@ -80,8 +107,9 @@ wss.on('connection', (ws) => {
     const id = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     const folder = path.join(TRIALS, id);
     const ac = new AbortController(); running = ac;
-    emit({ type: 'trial', trial: { id, caseText, jurors: seatJurors(jury), demo: false } });
-    runTrial({ bin: claude.path, folder, caseText, jury, model: process.env.TRIBUNAL_MODEL, emit, signal: ac.signal }).catch((e) => {
+    ctx = null; round = 1; history.clear();
+    emit({ type: 'trial', trial: { id, caseText, jurors: seatJurors(jury), demo: false, round: 1 } });
+    runTrial({ bin: claude.path, folder, caseText, jury, model: process.env.TRIBUNAL_MODEL, emit, signal: ac.signal }).then((c) => { ctx = c; }).catch((e) => {
       emit(ac.signal.aborted ? { type: 'phase', phase: 'idle' } : { type: 'error', message: e instanceof Error ? e.message : String(e) });
     }).finally(() => { running = null; });
   });

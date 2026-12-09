@@ -49,16 +49,20 @@ export function Court() {
 
   const pos = (e: React.MouseEvent) => { const r = cv.current!.getBoundingClientRect(); return hitTest(actors, ((e.clientX - r.left) / r.width) * W, ((e.clientY - r.top) / r.height) * H); };
 
-  const { working, speeches, phase, verdict, selected } = useCourt(useShallow((s) => ({ working: s.working, speeches: s.speeches, phase: s.phase, verdict: s.verdict, selected: s.selected })));
+  const { working, speeches, phase, verdict, selected, thinking, lastReply } = useCourt(useShallow((s) => ({ working: s.working, speeches: s.speeches, phase: s.phase, verdict: s.verdict, selected: s.selected, thinking: s.thinking, lastReply: s.lastReply })));
   const bubbles: { id: string; x: number; y: number; text: string; dots: boolean; wide: boolean }[] = [];
+  // la discussion après le verdict : la bulle du personnage à qui tu parles
+  const talkTo = thinking ? { id: thinking, text: 'te répond', dots: true } : lastReply && now - lastReply.at < 12000 ? { id: lastReply.actor, text: short(lastReply.text, 170), dots: false } : null;
+  const talkActor = talkTo ? actors.find((x) => x.id === talkTo.id) : undefined;
   // les jurés : une seule bulle de groupe, et seulement le dernier vote prononcé (sinon on ne lit plus rien)
   const jurorIds = new Set(actors.filter((a) => a.kind === 'juror').map((a) => a.id));
-  if (Object.keys(working).some((id) => jurorIds.has(id))) bubbles.push({ id: 'jury', x: 295, y: 66, text: 'délibère', dots: true, wide: false });
+  if (Object.keys(working).some((id) => jurorIds.has(id)) && !thinking) bubbles.push({ id: 'jury', x: 295, y: 66, text: 'délibère', dots: true, wide: false });
   let latest: { id: string; at: number; text: string } | null = null;
   for (const id of jurorIds) { const sp = speeches[`jury/${id}`]; if (sp?.vote && now - sp.at < 3500 && (!latest || sp.at > latest.at)) latest = { id, at: sp.at, text: short(sp.vote.reason, 110) }; }
-  if (latest) { const a = actors.find((x) => x.id === latest!.id)!; bubbles.push({ id: a.id, x: a.x, y: a.y - 38, text: latest.text, dots: false, wide: false }); }
+  if (latest && !(talkTo && talkTo.id === latest.id)) { const a = actors.find((x) => x.id === latest!.id)!; bubbles.push({ id: a.id, x: a.x, y: a.y - 38, text: latest.text, dots: false, wide: false }); }
+  if (talkTo && talkActor) bubbles.push({ id: talkActor.id, x: talkActor.x, y: talkActor.y - (talkActor.kind === 'juror' ? 38 : 28), text: talkTo.text, dots: talkTo.dots, wide: talkActor.kind !== 'juror' });
   for (const a of actors) {
-    if (a.kind === 'juror') continue;
+    if (a.kind === 'juror' || a.id === talkTo?.id) continue;
     const w = working[a.id];
     const stages: Stage[] = ['judge', 'rebuttal', 'opening'];
     const last = stages.map((st) => ({ st, sp: speeches[`${st}/${a.id}`] })).filter((x) => x.sp).sort((p, q) => q.sp!.at - p.sp!.at)[0];

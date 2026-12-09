@@ -86,6 +86,15 @@ textarea:focus { outline: none; border-color: var(--orange); }
 .vline { font: 700 28px/1.1 var(--pixel); margin: 6px 0; } .vline small { display: block; font: 500 14px/1.4 var(--pixel); color: var(--muted); }
 .verdict.GUILTY .vline { color: var(--red); } .verdict.NOT_GUILTY .vline { color: var(--green); } .verdict.HUNG .vline { color: var(--orange); }
 
+/* la discussion */
+.chat select { flex: 1; background: var(--surface2); color: var(--ink); border: 1px solid var(--line2); border-radius: 9px; padding: 6px 8px; font: inherit; }
+.chat .to { margin: 10px 0 0; }
+.thread { max-height: 300px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; margin: 10px 0; padding-right: 4px; }
+.msg { padding: 8px 10px; border-radius: 10px; background: var(--surface2); border: 1px solid var(--line); }
+.msg b { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--orange2); }
+.msg.you { background: rgba(255,138,61,.08); border-color: rgba(255,138,61,.25); margin-left: 18px; } .msg.you b { color: var(--muted); }
+.msg.system { border-color: rgba(255,77,94,.3); } .msg.system b { color: #ffb3bb; }
+.msg .md { font-size: 13px; } .msg .md p { margin: 3px 0; }
 @media (max-width: 900px) {
   body { overflow: auto; } .app { height: auto; min-height: 100%; } .main { grid-template-columns: 1fr; } .panel { border-left: 0; border-top: 1px solid var(--line); }
   .brand p { display: none; } .stamp { font-size: 26px; }

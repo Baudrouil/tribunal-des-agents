@@ -3,13 +3,13 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { parseVote, seatJurors, ACTOR_NAMES } from '../shared/protocol.ts';
-import type { ServerMsg, Stage, VoteInfo } from '../shared/protocol.ts';
+import type { Juror, ServerMsg, Stage, VoteInfo } from '../shared/protocol.ts';
 import { ask } from './claude.ts';
 
 const CHARGE = "L'idée échoue telle qu'elle est décrite : il ne faut pas la lancer comme ça.";
 const WAVE = 6;
 
-function head(caseText: string, extra = '') {
+export function head(caseText: string, extra = '') {
   return `Tu fais partie d'un procès. Tu ne vois pas la conversation de l'utilisateur : tout ce que tu sais est dans ce dossier. Appuie-toi seulement sur ce qui y figure. N'invente jamais de faits, de chiffres, de citations ni de sources. Quand le dossier ne dit rien, dis ce qui manque et pourquoi ça compte. Réponds en français, en tutoyant l'accusé quand tu t'adresses à lui, sans introduction ni formule de politesse : seulement ce qui est demandé.\n\nL'ACCUSATION : ${CHARGE}\n\nLE DOSSIER :\n"""\n${caseText}\n"""\n${extra}`;
 }
 
@@ -22,13 +22,15 @@ const briefs = {
 };
 
 export interface RunOpts {
-  bin: string; folder: string; caseText: string; jury: number; model?: string;
+  bin: string; folder: string; caseText: string; jury: number; jurors?: Juror[]; model?: string;
   emit: (m: ServerMsg) => void; signal: AbortSignal;
 }
 
-export async function runTrial(o: RunOpts) {
+export interface TrialContext { caseText: string; record: string; voteLines: string; count: string; judgeText: string; jurors: Juror[]; folder: string }
+
+export async function runTrial(o: RunOpts): Promise<TrialContext> {
   const { bin, folder, caseText, emit, signal } = o;
-  const jurors = seatJurors(o.jury);
+  const jurors = o.jurors ?? seatJurors(o.jury);
   await mkdir(folder, { recursive: true });
   await writeFile(path.join(folder, 'dossier.md'), caseText + '\n');
   const texts = new Map<string, string>();
@@ -88,4 +90,5 @@ export async function runTrial(o: RunOpts) {
   await writeFile(path.join(folder, 'VERDICT.md'), `# Verdict : ${label} (${count})\n\n## Le dossier\n${caseText}\n\n## Les jurés\n${jurors.map((j) => `- **${ACTOR_NAMES[j.id]}** : ${voteLines.split('\n')[jurors.indexOf(j)]!.split(' : ').slice(1).join(' : ')}`).join('\n')}\n\n${judgeText ?? ''}\n`);
   emit({ type: 'verdict', guilty, notGuilty, noVote, result, folder });
   emit({ type: 'phase', phase: 'done' });
+  return { caseText, record, voteLines, count, judgeText: judgeText ?? '(pas de jugement)', jurors, folder };
 }
