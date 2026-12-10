@@ -25,3 +25,7 @@ Variables : `PORT`, `TRIBUNAL_DIR`, `TRIBUNAL_MODEL` (par exemple `sonnet`, pour
 - `server/index.ts` : HTTP + WebSocket, uniquement sur 127.0.0.1, origine vérifiée.
 - `src/engine/scene.ts` : tout le tribunal est dessiné en code (352 × 256), aucune image externe.
 - `src/net/demo.ts` : le procès d'exemple.
+
+## Licence
+
+Licence MIT (voir [LICENSE](LICENSE)). Un projet de [Baudrouil](https://github.com/Baudrouil).
